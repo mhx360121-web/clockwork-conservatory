@@ -2,8 +2,10 @@
 // Copies game/ and screenshots/ from beside this file into the output directory
 // (/output in the grader, $MAKEFUN_OUTPUT_DIR elsewhere) and writes dossier.json
 // with the vendored make.fun library. The output directory itself is never
-// removed — in the grader it is a mount point — only its contents are cleared,
-// so a second run produces byte-identical output.
+// removed, renamed, or chmod'ed — in the grader it is a root-owned 0777 mount
+// point and the run user (65534) may only write inside it; touching the root
+// itself fails (EACCES/EPERM) and exits 1. Only its contents are cleared and
+// mode-normalized, so a second run produces byte-identical output.
 
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,12 +31,20 @@ function clearContents(dir: string): void {
   }
 }
 
+// Normalize modes of everything INSIDE the output directory only: subdirs
+// 0755, files 0644. The output root itself is never chmod'ed — in the grader
+// it is a root-owned 0777 mount point and chmod on it fails with EPERM for
+// the unprivileged run user. Copies of our own files (0444 from the read-only
+// repo) are owned by us, so chmod'ing those is fine.
 function normalizeModes(dir: string): void {
-  chmodSync(dir, 0o755);
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
-    if (entry.isDirectory()) normalizeModes(path);
-    else if (entry.isFile()) chmodSync(path, 0o644);
+    if (entry.isDirectory()) {
+      chmodSync(path, 0o755);
+      normalizeModes(path);
+    } else if (entry.isFile()) {
+      chmodSync(path, 0o644);
+    }
   }
 }
 
